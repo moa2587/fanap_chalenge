@@ -52,15 +52,110 @@ This file records completed work, code changes, validation results, and remainin
 - Ran analysis on `data/eval_messages.csv` using its export time from `data/EXPORT_INFO.txt`: 332 rows with message IDs were processed, yielding 322 unique messages and 17 urgent messages. Two empty rows without message IDs were discarded by the existing input validation.
 - The evaluation run used the keyword-based classifier and made no LLM requests.
 
+## Task 2 — Persian RTL dashboard and live Needs Attention list
+
+### Backend changes
+
+- **[`backend/app/sla.py`](backend/app/sla.py)**
+  - Added `BusinessCalendarConfig` and `get_business_calendar_config()` to serialize the existing SLA duration, Tehran UTC offset, business hours, weekdays, and 1405 holiday dates.
+- **[`backend/app/api.py`](backend/app/api.py)**
+  - Added `business_calendar` to the initial `/api/analyze` response using the active backend settings. The CLI report schema remains unchanged.
+- **[`backend/tests/test_api.py`](backend/tests/test_api.py)**
+  - Added assertions for the calendar settings returned by the API.
+
+### Frontend changes
+
+- **[`frontend/index.html`](frontend/index.html)**
+  - Set the document language to Persian, page direction to RTL, and translated the browser tab title.
+- **[`frontend/src/App.tsx`](frontend/src/App.tsx)**
+  - Added a local clock refreshed once per minute and on page visibility changes.
+  - Derives attention rows and overdue count from the loaded messages; timer ticks do not call the analysis or draft APIs.
+  - Uses the browser's current time for analysis instead of an optional manually entered time.
+- **[`frontend/src/businessTime.ts`](frontend/src/businessTime.ts)**
+  - Added business-minute calculation using the calendar configuration returned by the API.
+  - Filters for high-severity, unanswered, canonical messages; sorts the most overdue first and computes each row's integer minutes remaining.
+- **[`frontend/src/components/MessagesTable.tsx`](frontend/src/components/MessagesTable.tsx)**
+  - Renders message text through React rather than interpreting customer-provided content as HTML; order references remain highlighted safely.
+- **[`frontend/src/types.ts`](frontend/src/types.ts)**
+  - Added types for the returned business calendar and derived attention rows.
+- **[`frontend/src/components/AttentionList.tsx`](frontend/src/components/AttentionList.tsx)**
+  - Renders all qualifying messages, live remaining/overdue business time, the current time, and localized draft controls while retaining the QA row attributes.
+- **[`frontend/src/components/SummaryTiles.tsx`](frontend/src/components/SummaryTiles.tsx)**
+  - Localized the summary labels and displays the live overdue count with Persian digits.
+- **[`frontend/src/components/UploadForm.tsx`](frontend/src/components/UploadForm.tsx)**
+  - Localized the upload controls and replaced browser-native file-picker text with a Persian file-selection control.
+- **[`frontend/src/components/CategoryBreakdown.tsx`](frontend/src/components/CategoryBreakdown.tsx)**
+  - Localized category labels, counts, and percentages; handles an empty total without producing `NaN`.
+- **[`frontend/src/components/MessagesTable.tsx`](frontend/src/components/MessagesTable.tsx)**
+  - Localized table headings, channel names, dates, and live urgency status; keeps IDs and order references LTR.
+- **[`frontend/src/format.ts`](frontend/src/format.ts)**
+  - Added Persian number, percentage, category, channel, date, and business-duration formatters using the Persian calendar and Tehran timezone.
+- **[`frontend/src/api.ts`](frontend/src/api.ts)**
+  - Localized analysis and draft request error messages.
+- **[`frontend/src/styles.css`](frontend/src/styles.css)**
+  - Applied RTL-aware alignment and logical spacing, plus responsive summary tiles and the custom file picker.
+
+### Tests and visual validation
+
+- **[`frontend/src/businessTime.test.ts`](frontend/src/businessTime.test.ts)**: added tests for business-hour boundaries, weekend/holiday skipping, filtering (including future-dated answers), sorting, and SLA threshold behavior.
+- **[`frontend/src/App.test.tsx`](frontend/src/App.test.tsx)**: verified that the countdown updates after one minute without another analysis or draft request.
+- **[`frontend/src/components.test.tsx`](frontend/src/components.test.tsx)** and **[`frontend/src/format.test.ts`](frontend/src/format.test.ts)**: updated localization assertions and added attention-row and safe customer-content rendering coverage.
+- `npm test` in `frontend/`: **13 tests passed**.
+- `npm run build` in `frontend/`: **passed**.
+- `python -m pytest` in `backend/`: **21 tests passed**.
+- Visually checked the RTL dashboard with a mocked analysis response; no real CSV upload or LLM request was made for this check.
+- During visual verification, port `5173` was already occupied, so Vite served the updated frontend temporarily on `127.0.0.1:5174`. That temporary server was stopped after verification. The existing app at `localhost:5173` was an older Docker-served build; rebuild it with `docker compose up --build` to see the updated interface there.
+
 ### Not changed / limitations
 
 - Existing category classification and duplicate-detection logic were reviewed but not changed in this task.
 - The evaluation export has no ground-truth labels, so classification accuracy has not been measured and is not claimed.
+- The dashboard analyze route initially prefetched drafts; Task 3 below removes that behavior so draft generation only happens after a click.
+
+## Task 3 — Draft API and safe reply workflow
+
+### Backend changes
+
+- **[`backend/app/analysis.py`](backend/app/analysis.py)**
+  - Removed the unused `prefetch_drafts` path and its draft-prefetch call. CLI analysis output remains unchanged.
+- **[`backend/app/api.py`](backend/app/api.py)**
+  - Removed draft prefetch from `/api/analyze`; generation now occurs only through the explicit `/api/draft` endpoint.
+  - Preserved the draft request fields and response envelope.
+- **[`backend/app/drafts.py`](backend/app/drafts.py)**
+  - Added a separate system prompt and sends customer subject/body as JSON in the user message, explicitly treating them as untrusted input.
+  - Uses the model's `fa`/`en` language result, checks it against the detected customer language, including common Finglish markers.
+  - Rejects malformed, empty, wrong-language, financial, amount, date, and time-related output. Rejected drafts return `blocked: true`, an empty `draft`, and a localized warning.
+  - Returns the same blocked response if the LLM is not configured, times out, is unavailable, or returns an invalid response. Draft requests are capped at 10 seconds, or the smaller configured timeout.
+  - Removed the process-local message-ID-only draft cache to avoid stale drafts; no draft is pre-generated.
+- **[`backend/app/llm.py`](backend/app/llm.py)**
+  - Updated `complete_text()` to send separate system and user roles and to raise a defined error for malformed/non-text provider responses.
+- **[`backend/tests/test_drafts.py`](backend/tests/test_drafts.py)**
+  - Added coverage for role separation and untrusted input, Persian/English/Finglish language handling, unsafe and malformed output, absent LLM configuration, timeout, and provider failures.
+- **[`backend/tests/test_api.py`](backend/tests/test_api.py)**
+  - Added API checks that unconfigured LLM and timeout cases return HTTP 200 with the blocked response shape.
+
+### Frontend changes
+
+- **[`frontend/src/components/AttentionList.tsx`](frontend/src/components/AttentionList.tsx)**
+  - Keeps the existing Draft Reply button as the only trigger for generation.
+  - Shows draft text in an editable textarea, displays blocked/API/clipboard warnings, and adds an approve action that copies edited text only.
+  - Shows a confirmation that text was copied and no message was sent; no send operation was added.
+- **[`frontend/src/types.ts`](frontend/src/types.ts)**
+  - Restricts draft language to the API's `"fa"` or `"en"` values.
+- **[`frontend/src/styles.css`](frontend/src/styles.css)**
+  - Added styling for the editable draft area and warning/approval states.
+- **[`frontend/src/DraftWorkflow.test.tsx`](frontend/src/DraftWorkflow.test.tsx)**
+  - Tests click-only generation, editing, copy-only approval, blocked drafts, and request failures.
+
+### Validation and limitations
+
+- `python -m pytest` in `backend/`: **46 tests passed**, including the existing CLI schema tests.
+- `npm test` in `frontend/`: **16 tests passed**.
+- `npm run build` in `frontend/`: **passed**.
+- Safety checks use a strict system prompt plus conservative local pattern validation; they block known financial/date language, but do not constitute a formal semantic guarantee against every possible paraphrase. Sara still reviews and edits the draft before copying it.
 
 ## Remaining work
 
 - Evaluate and improve category classification when reliable labels or other validation evidence are available.
-- Complete the Persian RTL dashboard and live needs-attention list.
-- Complete the draft API and safe reply workflow.
 - Verify CLI compatibility and startup with Docker Compose.
 - Generate `predictions.csv`, write `WRITEUP.md`, and prepare `AI_LOGS/`.

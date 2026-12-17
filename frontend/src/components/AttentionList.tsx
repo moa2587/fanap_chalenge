@@ -1,32 +1,34 @@
 import { useState } from 'react';
-import type { Message } from '../types';
+import type { AttentionItem, Draft, Message } from '../types';
 import { requestDraft } from '../api';
+import { formatBusinessTime, formatDate, formatNumber } from '../format';
 
 interface Props {
-  ids: string[];
-  messages: Message[];
+  items: AttentionItem[];
+  now: Date;
 }
 
-function minutesLeft(receivedAt: string): number {
-  const elapsed = (Date.now() - Date.parse(receivedAt)) / 60000;
-  return Math.round(120 - elapsed);
-}
-
-function describe(minutes: number): string {
-  const abs = Math.abs(minutes);
-  const h = Math.floor(abs / 60);
-  const m = abs % 60;
-  const t = h > 0 ? `${h}h ${m}m` : `${m}m`;
-  return minutes > 0 ? `${t} left` : `overdue by ${t}`;
-}
-
-export default function AttentionList({ ids, messages }: Props) {
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+export default function AttentionList({ items, now }: Props) {
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [draftText, setDraftText] = useState<Record<string, string>>({});
+  const [draftWarnings, setDraftWarnings] = useState<Record<string, string[]>>({});
+  const [copied, setCopied] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const byId = new Map(messages.map((m) => [m.message_id, m]));
 
   async function onDraft(m: Message) {
     setBusy(m.message_id);
+    setDrafts((previous) => {
+      const next = { ...previous };
+      delete next[m.message_id];
+      return next;
+    });
+    setDraftText((previous) => {
+      const next = { ...previous };
+      delete next[m.message_id];
+      return next;
+    });
+    setDraftWarnings((previous) => ({ ...previous, [m.message_id]: [] }));
+    setCopied((previous) => ({ ...previous, [m.message_id]: false }));
     try {
       const d = await requestDraft({
         message_id: m.message_id,
@@ -34,45 +36,105 @@ export default function AttentionList({ ids, messages }: Props) {
         subject: m.subject,
         body: m.body,
       });
-      setDrafts((prev) => ({ ...prev, [m.message_id]: d.draft }));
+      setDrafts((previous) => ({ ...previous, [m.message_id]: d }));
+      setDraftText((previous) => ({ ...previous, [m.message_id]: d.draft }));
+      setDraftWarnings((previous) => ({
+        ...previous,
+        [m.message_id]: d.blocked && d.warnings.length === 0
+          ? ['پیش‌نویس امنی تهیه نشد.']
+          : d.warnings,
+      }));
+    } catch (error) {
+      setDraftWarnings((previous) => ({
+        ...previous,
+        [m.message_id]: [
+          error instanceof Error ? error.message : 'ارتباط با سرویس پیش‌نویس ناموفق بود.',
+        ],
+      }));
     } finally {
       setBusy(null);
     }
   }
 
+  async function onApprove(messageId: string) {
+    try {
+      await navigator.clipboard.writeText(draftText[messageId] ?? '');
+      setCopied((previous) => ({ ...previous, [messageId]: true }));
+      setDraftWarnings((previous) => ({ ...previous, [messageId]: [] }));
+    } catch {
+      setDraftWarnings((previous) => ({
+        ...previous,
+        [messageId]: ['کپی متن انجام نشد؛ اجازهٔ دسترسی به کلیپ‌بورد را بررسی کنید.'],
+      }));
+    }
+  }
+
   return (
     <section className="card">
-      <h2>Needs attention ({ids.length})</h2>
-      {ids.length === 0 ? (
-        <p className="muted">Nothing needs attention.</p>
+      <h2>نیازمند توجه ({formatNumber(items.length)})</h2>
+      <p className="attention-now muted">
+        زمان فعلی: <time dateTime={now.toISOString()}>{formatDate(now.toISOString())}</time>
+      </p>
+      {items.length === 0 ? (
+        <p className="muted">پیامی برای رسیدگی وجود ندارد.</p>
       ) : (
         <ul className="attention-list">
-          {ids.map((id) => {
-            const m = byId.get(id);
-            if (!m) return null;
-            const left = minutesLeft(m.received_at);
+          {items.map(({ message, business_minutes_left: minutesLeft }) => {
             return (
               <li
-                key={id}
+                key={message.message_id}
                 data-testid="attention-row"
-                data-message-id={id}
-                data-business-minutes-left={left}
+                data-message-id={message.message_id}
+                data-business-minutes-left={minutesLeft}
               >
-                <code>{id}</code> <span dir="auto">{m.subject}</span>
+                <bdi dir="ltr"><code>{message.message_id}</code></bdi>{' '}
+                <span dir="auto">{message.subject}</span>
                 <div className="attention-meta">
-                  Received {new Date(m.received_at).toLocaleString()} - {describe(left)}
+                  دریافت: {formatDate(message.received_at)} ·{' '}
+                  {minutesLeft > 0
+                    ? `${formatBusinessTime(minutesLeft)} تا پایان مهلت`
+                    : `${formatBusinessTime(Math.abs(minutesLeft))} از مهلت گذشته`}
                 </div>
                 <button
                   type="button"
                   data-testid="draft-button"
-                  disabled={busy === id}
-                  onClick={() => onDraft(m)}
+                  disabled={busy !== null}
+                  onClick={() => onDraft(message)}
                 >
-                  {busy === id ? 'Drafting...' : 'Draft reply'}
+                  {busy === message.message_id ? 'در حال تهیهٔ پاسخ...' : 'تهیهٔ پیش‌نویس پاسخ'}
                 </button>
-                {drafts[id] !== undefined && (
-                  <div className="draft-box" dir="auto" data-testid="draft-text">
-                    {drafts[id]}
+                {draftWarnings[message.message_id]?.length > 0 && (
+                  <div className="error draft-warning" role="alert" data-testid="draft-warning">
+                    {draftWarnings[message.message_id].join(' ')}
+                  </div>
+                )}
+                {drafts[message.message_id] && !drafts[message.message_id].blocked && (
+                  <div className="draft-box">
+                    <label htmlFor={`draft-${message.message_id}`}>پیش‌نویس قابل ویرایش</label>
+                    <textarea
+                      id={`draft-${message.message_id}`}
+                      dir="auto"
+                      data-testid="draft-text"
+                      rows={4}
+                      value={draftText[message.message_id] ?? ''}
+                      onChange={(event) =>
+                        setDraftText((previous) => ({
+                          ...previous,
+                          [message.message_id]: event.target.value,
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      data-testid="draft-approve"
+                      disabled={!draftText[message.message_id]?.trim()}
+                      onClick={() => onApprove(message.message_id)}
+                    >
+                      تأیید و کپی متن نهایی
+                    </button>
+                    {copied[message.message_id] && (
+                      <span role="status">متن نهایی کپی شد؛ پیامی ارسال نشده است.</span>
+                    )}
                   </div>
                 )}
               </li>

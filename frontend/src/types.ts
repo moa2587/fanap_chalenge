@@ -30,12 +30,28 @@ export interface AnalyzeResult {
   category_counts: Record<Category, number>;
   urgent_message_ids: string[];
   messages: Message[];
+  business_calendar: BusinessCalendarConfig;
+}
+
+export interface BusinessCalendarConfig {
+  sla_business_minutes: number;
+  utc_offset_minutes: number;
+  business_start_minute: number;
+  business_end_minute: number;
+  business_weekdays: number[];
+  holidays: string[];
+}
+
+export interface AttentionItem {
+  message: Message;
+  business_minutes_left: number;
+  is_urgent: boolean;
 }
 
 export interface Draft {
   message_id: string;
   draft: string;
-  language: string;
+  language: 'fa' | 'en';
   blocked: boolean;
   warnings: string[];
 }

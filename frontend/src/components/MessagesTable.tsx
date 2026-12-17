@@ -1,39 +1,56 @@
+import { Fragment } from 'react';
 import type { Message } from '../types';
-import { formatCategory, formatDate } from '../format';
+import { formatCategory, formatChannel, formatDate, formatNumber } from '../format';
 
 const MAX_ROWS = 200;
 
-function highlightOrders(text: string): string {
-  return text.replace(/BZ-[0-9]+/g, (id) => `<mark class="order-ref">${id}</mark>`);
+function highlightOrders(text: string) {
+  const parts = text.split(/(BZ-[0-9]+)/g);
+  return parts.map((part, index) =>
+    /^BZ-[0-9]+$/.test(part) ? (
+      <mark className="order-ref" dir="ltr" key={index}>
+        {part}
+      </mark>
+    ) : (
+      <Fragment key={index}>{part}</Fragment>
+    ),
+  );
 }
 
-export default function MessagesTable({ messages }: { messages: Message[] }) {
+interface Props {
+  messages: Message[];
+  urgentMessageIds: Set<string>;
+}
+
+export default function MessagesTable({ messages, urgentMessageIds }: Props) {
   const rows = messages.slice(0, MAX_ROWS);
   return (
     <section className="card">
-      <h2>Messages</h2>
+      <h2>همهٔ پیام‌ها</h2>
       {messages.length > MAX_ROWS && (
-        <p className="muted">Showing first {MAX_ROWS} of {messages.length.toLocaleString()}.</p>
+        <p className="muted">
+          نمایش {formatNumber(MAX_ROWS)} پیام از مجموع {formatNumber(messages.length)} پیام.
+        </p>
       )}
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Category</th><th>Urgent</th><th>Order</th>
-              <th>Channel</th><th>Received</th><th>Subject</th><th>Body</th>
+              <th>شناسه</th><th>دسته‌بندی</th><th>وضعیت</th><th>سفارش</th>
+              <th>مسیر دریافت</th><th>زمان دریافت</th><th>موضوع</th><th>متن پیام</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((m) => (
               <tr key={m.message_id}>
-                <td>{m.message_id}</td>
+                <td dir="ltr">{m.message_id}</td>
                 <td>{formatCategory(m.category)}</td>
-                <td>{m.is_urgent ? 'Yes' : ''}</td>
-                <td>{m.order_ref ?? '-'}</td>
-                <td>{m.channel}</td>
+                <td>{urgentMessageIds.has(m.message_id) ? 'فوری و معوق' : '—'}</td>
+                <td dir="ltr">{m.order_ref ?? '—'}</td>
+                <td>{formatChannel(m.channel)}</td>
                 <td>{formatDate(m.received_at)}</td>
                 <td dir="auto">{m.subject}</td>
-                <td dir="auto" className="body-cell" dangerouslySetInnerHTML={{ __html: highlightOrders(m.body) }} />
+                <td dir="auto" className="body-cell">{highlightOrders(m.body)}</td>
               </tr>
             ))}
           </tbody>

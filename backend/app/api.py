@@ -9,7 +9,9 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from .analysis import analyze, parse_now
+from .config import get_settings
 from .drafts import generate
+from .sla import get_business_calendar_config
 
 app = FastAPI(title="Bazarcheh Support Triage", version="0.3.0")
 
@@ -39,7 +41,17 @@ async def analyze_upload(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"invalid 'now': {exc}") from exc
     try:
-        return analyze(io.BytesIO(content), now=reference_time, include_details=True, prefetch_drafts=True)
+        settings = get_settings()
+        report = analyze(
+            io.BytesIO(content),
+            now=reference_time,
+            settings=settings,
+            include_details=True,
+        )
+        report["business_calendar"] = get_business_calendar_config(
+            settings.urgent_sla_business_hours
+        )
+        return report
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

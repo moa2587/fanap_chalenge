@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
+from typing import TypedDict
 
 BUSINESS_START = time(9, 0)
 BUSINESS_END = time(17, 0)
-TEHRAN_TIMEZONE = timezone(timedelta(hours=3, minutes=30))
+TEHRAN_UTC_OFFSET_MINUTES = 210
+TEHRAN_TIMEZONE = timezone(timedelta(minutes=TEHRAN_UTC_OFFSET_MINUTES))
 BUSINESS_WEEKDAYS = frozenset({0, 1, 2, 5, 6})
 BUSINESS_HOLIDAYS = frozenset(
     {
@@ -37,6 +39,26 @@ BUSINESS_HOLIDAYS = frozenset(
         date(2027, 3, 20),
     }
 )
+
+
+class BusinessCalendarConfig(TypedDict):
+    sla_business_minutes: float
+    utc_offset_minutes: int
+    business_start_minute: int
+    business_end_minute: int
+    business_weekdays: list[int]
+    holidays: list[str]
+
+
+def get_business_calendar_config(sla_hours: float) -> BusinessCalendarConfig:
+    return {
+        "sla_business_minutes": sla_hours * 60,
+        "utc_offset_minutes": TEHRAN_UTC_OFFSET_MINUTES,
+        "business_start_minute": BUSINESS_START.hour * 60 + BUSINESS_START.minute,
+        "business_end_minute": BUSINESS_END.hour * 60 + BUSINESS_END.minute,
+        "business_weekdays": sorted(BUSINESS_WEEKDAYS),
+        "holidays": sorted(day.isoformat() for day in BUSINESS_HOLIDAYS),
+    }
 
 
 def is_business_day(day: date) -> bool:

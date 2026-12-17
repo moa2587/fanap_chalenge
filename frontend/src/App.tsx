@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { analyze } from './api';
+import { getAttentionItems } from './businessTime';
 import type { AnalyzeResult } from './types';
 import UploadForm from './components/UploadForm';
 import SummaryTiles from './components/SummaryTiles';
@@ -11,12 +12,42 @@ export default function App() {
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
 
-  async function handleSubmit(file: File, now?: string) {
+  useEffect(() => {
+    const updateTime = () => setNow(new Date());
+    const intervalId = window.setInterval(updateTime, 60_000);
+    document.addEventListener('visibilitychange', updateTime);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', updateTime);
+    };
+  }, []);
+
+  const attentionItems = useMemo(
+    () =>
+      result
+        ? getAttentionItems(result.messages, now, result.business_calendar)
+        : [],
+    [result, now],
+  );
+  const urgentCount = attentionItems.filter((item) => item.is_urgent).length;
+  const urgentMessageIds = useMemo(
+    () =>
+      new Set(
+        attentionItems
+          .filter((item) => item.is_urgent)
+          .map((item) => item.message.message_id),
+      ),
+    [attentionItems],
+  );
+
+  async function handleSubmit(file: File) {
     setLoading(true);
     setError(null);
     try {
-      setResult(await analyze(file, now));
+      setResult(await analyze(file, new Date().toISOString()));
+      setNow(new Date());
     } catch (e) {
       setResult(null);
       setError(e instanceof Error ? e.message : String(e));
@@ -27,16 +58,16 @@ export default function App() {
 
   return (
     <main className="container">
-      <h1>Bazarcheh Support Triage</h1>
-      <p className="muted">Upload an export of support messages to see what needs attention.</p>
+      <h1>داشبورد پشتیبانی بازارچه</h1>
+      <p className="muted">گزارش پیام‌های پشتیبانی را بارگذاری کنید تا موارد نیازمند رسیدگی را ببینید.</p>
       <UploadForm onSubmit={handleSubmit} loading={loading} />
       {error && <p className="error">{error}</p>}
       {result && (
         <>
-          <SummaryTiles total={result.total_unique_messages} urgent={result.urgent_message_ids.length} />
+          <SummaryTiles total={result.total_unique_messages} urgent={urgentCount} />
           <CategoryBreakdown counts={result.category_counts} total={result.total_unique_messages} />
-          <AttentionList ids={result.urgent_message_ids} messages={result.messages} />
-          <MessagesTable messages={result.messages} />
+          <AttentionList items={attentionItems} now={now} />
+          <MessagesTable messages={result.messages} urgentMessageIds={urgentMessageIds} />
         </>
       )}
     </main>

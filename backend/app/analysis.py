@@ -10,7 +10,6 @@ import pandas as pd
 from .classify import classify_messages
 from .config import Settings, get_settings
 from .dedup import mark_duplicates
-from .drafts import prefetch
 from .ingest import load_messages
 from .orders import extract_order_ref
 from .urgency import is_urgent
@@ -96,15 +95,10 @@ def analyze(
     now: datetime | None = None,
     settings: Settings | None = None,
     include_details: bool = False,
-    prefetch_drafts: bool = False,
 ) -> dict[str, Any]:
     settings = settings or get_settings()
     now = now or datetime.now(timezone.utc)
     df = load_messages(source)
     df = enrich(df, now, settings)
     report = build_report(df, include_details=include_details)
-    if prefetch_drafts:
-        # drafts are generated up front so they are instant when requested
-        urgent = set(report["urgent_message_ids"])
-        prefetch([m for m in report["messages"] if m["message_id"] in urgent], settings)
     return report

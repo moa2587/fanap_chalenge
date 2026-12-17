@@ -8,6 +8,11 @@ import httpx
 
 from .config import CATEGORIES, Settings
 
+
+class LLMResponseError(Exception):
+    """Raised when an LLM provider returns an unusable response."""
+
+
 SYSTEM_PROMPT = (
     "You classify customer support messages for Bazarcheh, an Iranian online shop. "
     "Messages may be in Persian, English or Finglish. "
@@ -61,16 +66,25 @@ class LLMClient:
         response.raise_for_status()
         return response.json()["choices"][0]["message"]["content"]
 
-    def complete_text(self, prompt: str) -> str:
+    def complete_text(self, prompt: str, system_prompt: str) -> str:
         payload = {
             "model": self._model,
-            "temperature": 0.3,
-            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
         }
         with httpx.Client(timeout=self._timeout) as client:
             response = client.post(self._url, json=payload, headers=self._headers)
             response.raise_for_status()
-            return response.json()["choices"][0]["message"]["content"]
+            try:
+                content = response.json()["choices"][0]["message"]["content"]
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+                raise LLMResponseError("LLM provider returned an invalid response") from exc
+            if not isinstance(content, str):
+                raise LLMResponseError("LLM provider returned non-text content")
+            return content
 
     def classify(self, messages: list[MessageToClassify]) -> dict[str, Classification]:
         """Classify each message with one request per message.
