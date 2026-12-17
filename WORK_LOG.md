@@ -154,8 +154,36 @@ This file records completed work, code changes, validation results, and remainin
 - `npm run build` in `frontend/`: **passed**.
 - Safety checks use a strict system prompt plus conservative local pattern validation; they block known financial/date language, but do not constitute a formal semantic guarantee against every possible paraphrase. Sara still reviews and edits the draft before copying it.
 
+## Task 4 — Message classification review and improvements
+
+### Findings
+
+- Both `data/messages_sample.csv` and `data/eval_messages.csv` have `severity_hint` but no category-label column. The existing sample tests assert a few expected category counts, but there is no representative ground-truth set for measuring classification quality. No accuracy, precision, recall, or F1 score was calculated.
+- Confirmed keyword edge cases in the original classifier: `discard` matched the substring `card` and became `payment`; the generic keyword `post` made “Can I post this review?” a `delivery` message; fixed category priority could select `payment` over a more prominent delivery request.
+- LLM responses with invalid JSON, an unknown category, or a missing message result could silently become `other`. Provider errors also had no classification-specific keyword fallback.
+- The LLM prompt requested `severity`, but classification only consumes `category`; urgency uses the export's `severity_hint`.
+
+### Backend changes
+
+- **[`backend/app/classify.py`](backend/app/classify.py)**
+  - Added Unicode NFKC normalization, Persian/Arabic Yeh and Kaf normalization, and ZWNJ whitespace normalization.
+  - Replaced raw substring matching with cached, Unicode-aware whole-word/phrase patterns.
+  - Removed the overly broad `post` keyword and selects the category with the most distinct keyword matches, retaining a deterministic tie-break order.
+  - Added logged keyword-rule fallback for missing LLM classifications and handled provider/response failures without silently labeling every message `other`.
+- **[`backend/app/llm.py`](backend/app/llm.py)**
+  - Added category descriptions and explicit primary-request guidance; sends subject/body as JSON user data.
+  - Validates provider response shape, logs malformed/unknown category results, and leaves invalid per-message results for the keyword fallback.
+  - Removed the unused LLM severity output; the classifier now requests and returns only category.
+- **[`backend/tests/test_classify.py`](backend/tests/test_classify.py)**
+  - Added tests for six categories across Persian, English, and Finglish examples; incidental substring collisions; Persian normalization; overlapping-topic scoring; partial-result fallback; and provider/invalid-output logging.
+
+### Validation and limitations
+
+- `python -m pytest` in `backend/`: **65 tests passed**, including the existing CLI schema tests.
+- Classification quality on the full exports remains unmeasured because neither export has category ground truth. A human-reviewed, representative gold set is still needed before reporting quality metrics.
+
 ## Remaining work
 
-- Evaluate and improve category classification when reliable labels or other validation evidence are available.
+- Create a human-reviewed category-label set before measuring classification quality.
 - Verify CLI compatibility and startup with Docker Compose.
 - Generate `predictions.csv`, write `WRITEUP.md`, and prepare `AI_LOGS/`.
