@@ -2,7 +2,7 @@
 
 This guide explains the problem the support dashboard addresses, how it processes messages, how it determines business-time urgency and duplicate messages, and how its interface behaves. The goal is to help a reader follow one message from the uploaded CSV through analysis and into the dashboard.
 
-> **Scope:** As requested, the reply-drafting feature is set aside and is not explained here. In this conversation, I reviewed and tested the existing support logic for classification, business time, urgency, duplicates, and order references. The code change made here was a visual refinement to the frontend, described below.
+> **Scope:** This guide covers the dashboard's analysis and on-demand Draft Reply workflow. It distinguishes automated tests from live provider verification: draft behavior and safety are tested with mocked model responses, but a real AvalAI response could not be verified because the current runtime cannot establish a connection to its HTTPS endpoint.
 
 ## 1. The problem and its main requirements
 
@@ -16,7 +16,7 @@ The support user uploads an export and expects to:
 6. Keep the page in sync with the browser's current time without re-uploading the CSV.
 7. Present a Persian, right-to-left interface while keeping customer messages readable in their own writing direction.
 
-The README also defines API, CLI, and QA contracts. During the README review, one wording difference was noted: the quick-start section says `docker compose up --build`, while the delivery requirement says `docker compose up`. This difference was not changed as part of this work.
+The README also defines API, CLI, and QA contracts. Its quick start uses `docker compose up --build`; the delivery requirement uses `docker compose up`. Since the Compose services declare build contexts, `docker compose up` builds missing images, while `--build` forces a rebuild.
 
 ## 2. End-to-end message processing
 
@@ -223,6 +223,8 @@ The analysis result and calendar from the API are kept in state, and the needs-a
 - This is not a continuous, second-by-second update. A browser may throttle timers in a background tab until the user returns.
 - If the user's device clock is wrong, the browser's “now” will also be wrong.
 
+An optional UTC reference-time field is also available for historical analysis and QA. If selected, that fixed reference time is used for the analysis request and attention countdown; otherwise the browser's current time is used and refreshed live.
+
 Implementation: [`frontend/src/App.tsx`](./frontend/src/App.tsx). The test in [`frontend/src/App.test.tsx`](./frontend/src/App.test.tsx) checks that the countdown advances without another API request.
 
 ## 9. Persian, right-to-left layout, and visual cleanup
@@ -235,7 +237,7 @@ The HTML document already specifies Persian and right-to-left direction:
 
 Category and channel labels, dates, and numbers are formatted in Persian. Content that needs to keep its own direction uses `dir="auto"` or `dir="ltr"` on the relevant element, so English customer messages and IDs remain readable in the RTL page.
 
-The only visual code change in this conversation was made in [`frontend/src/styles.css`](./frontend/src/styles.css). No new content or functionality was added. The CSS refinements include:
+The visual refinements are in [`frontend/src/styles.css`](./frontend/src/styles.css). Other related workflow changes restored the optional UTC analysis-time picker and made Draft Reply loading state specific to each message. The CSS refinements include:
 
 - A calmer background and a consistent accent color.
 - Consistent spacing, borders, and shadows for cards.
@@ -246,7 +248,17 @@ The only visual code change in this conversation was made in [`frontend/src/styl
 
 These changes affect appearance only; they do not alter classification, SLA calculations, CSV input, or data ordering.
 
-## 10. What was actually changed versus what was reviewed
+## 10. Draft reply behavior and current provider status
+
+Drafts are requested only after Sara clicks **Draft reply** for a message in the needs-attention list. The frontend sends that selected message's `message_id`, `customer_id`, `subject`, and `body` to `/api/draft`; the backend drafts from the supplied text and does not search for an earlier in-memory message record. An empty subject is acceptable when the body is present.
+
+When a draft is generated, it is shown in an editable text area. Approval copies the edited text; it does not send a message. The backend treats customer text as untrusted input, asks for a reply in Persian or English, rejects replies with financial promises, amounts, or dates, and returns an empty blocked result if the response is invalid, unsafe, or unavailable. Draft generation is never automatic.
+
+The error shown in the screenshot—“Could not connect to the AI drafting service”—corresponds to a backend `ConnectError`. A synthetic draft request reached the backend, but its HTTPS connection to AvalAI failed before provider authentication or model response. The backend had non-empty provider configuration, including an API key, but that only proves a value was loaded: **the key has not been validated as either valid or invalid**. Do not interpret this connection error as evidence of a bad key. The UI's HTTP 200 response with `blocked: true` is the documented fail-closed API contract, not a successful draft.
+
+The dashboard, CSV analysis, CLI, and keyword classification fallback remain usable without a reachable LLM. A real provider-generated draft remains unverified.
+
+## 11. What was actually changed versus what was reviewed
 
 This distinction matters for an accurate record:
 
@@ -254,38 +266,29 @@ This distinction matters for an accurate record:
 |---|---|
 | Re-reading the README and reviewing its main contracts | Completed |
 | Reviewing business hours, holidays, and the two-hour threshold | Existing code and related tests were inspected and run; behavior was not changed in this conversation |
-| Reviewing the needs-attention list and live “now” behavior | Existing code and tests were inspected; behavior was not changed in this conversation |
+| Reviewing attention ordering and live “now” behavior | Existing business-time logic was inspected and tested; the optional reference-time control was restored |
 | Reviewing duplicate detection, order digits, and classification | Existing code and related tests were inspected and run; behavior was not changed in this conversation |
-| Cleaning up the dashboard appearance | CSS in `frontend/src/styles.css` was edited |
-| Reply drafting | Deliberately left out of this guide, as requested |
+| Restoring historical analysis time and per-message draft loading | Implemented and covered by frontend tests |
+| Draft reply API errors | Safe provider-error categories are surfaced; tests cover provider failure behavior |
+| Cleaning up dashboard appearance | CSS in `frontend/src/styles.css` was edited |
+| Live AvalAI inference | Not verified; network connection failed before authentication |
 
 In other words, passing tests does not mean I newly implemented those algorithms in this conversation. I reviewed the existing behavior and validated it with the relevant tests.
 
-## 11. Limitations and claims to avoid
+## 12. Limitations and claims to avoid
 
 1. **Keyword fallback is not full semantic understanding.** If the LLM is unconfigured or returns an unusable response, keyword scores and a fixed tie-breaker may choose the wrong primary request in some multi-topic messages.
 2. **Duplicate detection is not fuzzy.** Semantic similarity, spelling mistakes, and paraphrases are not detected; matching is based on normalized body text and customer ID.
 3. **Urgency relies on the input `severity_hint`.** This logic does not infer danger from the message itself; it assumes that the source support system supplies a trustworthy severity hint.
 4. **The dashboard does not guarantee a response.** It calculates time and prioritizes messages, but it does not send a reply or ensure that an agent responds before the deadline.
 5. **Unit tests are not a full evaluation of real-world data.** The tests cover examples for business hours, holidays, the threshold, duplicates, order references, classification, and display. Measuring actual classification quality requires a labeled sample and error analysis.
+6. **The AvalAI key and model were not validated.** The observed failure was a connection error before authentication, and no real provider response was received.
 
-## 12. Verification performed
+## 13. Verification performed
 
 ### Backend
 
-The following targeted test files were run:
-
-```text
-tests/test_sla.py
-tests/test_urgency.py
-tests/test_api.py
-tests/test_dedup.py
-tests/test_analysis.py
-tests/test_orders.py
-tests/test_classify.py
-```
-
-Targeted result: **38 tests passed**. These include the exact two-hour threshold, skipping weekends and holidays, answered-message behavior, unique-message counts, Persian/Arabic order digits, and classification fallback.
+The complete backend suite was run with LLM environment variables disabled: **67 tests passed**. Draft-provider behavior is mocked in tests; no API key or real customer text was sent to an LLM during this validation.
 
 ### Frontend
 
@@ -294,11 +297,13 @@ npm.cmd test
 npm.cmd run build
 ```
 
-Result: **16 tests passed**, and the TypeScript/Vite production build completed successfully. The tests include browser business-time calculations, live countdown without another API request, RTL component rendering, and existing interface workflows.
+Result: **19 tests passed**, and the TypeScript/Vite production build completed successfully. The tests include browser business-time calculations, live countdown without another API request, RTL component rendering, selected-message draft requests, UTC reference-time selection, and independent draft-button loading.
+
+The CLI was also run offline on `eval_messages.csv` using its export time (`2026-04-15T07:00:00Z`). It emitted 332 message rows; `predictions.csv` has 332 rows and matched the CLI's category and urgency values for every parsed message. One blank CSV record has no `message_id` and is ignored by the input parser. The running app returned HTTP 200 for the frontend and `ok` for backend health. These checks do not verify live LLM inference.
 
 > `npm.cmd` was used in Windows PowerShell to avoid the execution-policy restriction on `npm.ps1`.
 
-## 13. Main files for further reading
+## 14. Main files for further reading
 
 - Project requirements and contracts: [`README.md`](./README.md)
 - Analysis pipeline shared by API and CLI: [`backend/app/analysis.py`](./backend/app/analysis.py)
@@ -310,3 +315,6 @@ Result: **16 tests passed**, and the TypeScript/Vite production build completed 
 - Browser-side time and attention selection: [`frontend/src/businessTime.ts`](./frontend/src/businessTime.ts)
 - Clock updates and page composition: [`frontend/src/App.tsx`](./frontend/src/App.tsx)
 - Final styling: [`frontend/src/styles.css`](./frontend/src/styles.css)
+- Draft generation and safety validation: [`backend/app/drafts.py`](./backend/app/drafts.py)
+- Draft UI and per-message request state: [`frontend/src/components/AttentionList.tsx`](./frontend/src/components/AttentionList.tsx)
+- Challenge handoff: [`WRITEUP.md`](./WRITEUP.md) and [`AI_LOGS/`](./AI_LOGS/README.md)

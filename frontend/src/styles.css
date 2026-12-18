@@ -105,6 +105,16 @@ h2 {
   font-weight: 600;
 }
 
+.file-field input[type="datetime-local"] {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
 .file-picker {
   display: flex;
   min-height: 44px;

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import replace
 from typing import Any
@@ -11,6 +12,7 @@ import httpx
 from .config import Settings, get_settings
 from .llm import LLMClient, LLMResponseError
 
+LOGGER = logging.getLogger(__name__)
 DRAFT_TIMEOUT_MAX_SECONDS = 10.0
 SYSTEM_PROMPT = (
     "You write concise, empathetic customer-support replies for Bazarcheh. "
@@ -139,19 +141,38 @@ def generate(
             build_prompt(subject, body),
             SYSTEM_PROMPT,
         )
-    except httpx.TimeoutException:
+    except httpx.TimeoutException as exc:
+        LOGGER.warning("Draft provider request timed out (%s)", type(exc).__name__)
         return _blocked(
             message_id,
             language,
             "The AI drafting request timed out; no reply was generated.",
             "درخواست تهیهٔ پیش‌نویس به پایان مهلت رسید؛ پاسخی تولید نشد.",
         )
-    except httpx.HTTPError:
+    except httpx.ConnectError as exc:
+        LOGGER.warning("Draft provider connection failed (%s)", type(exc).__name__)
         return _blocked(
             message_id,
             language,
-            "The AI drafting service is unavailable; no reply was generated.",
-            "سرویس تهیهٔ پیش‌نویس در دسترس نیست؛ پاسخی تولید نشد.",
+            "Could not connect to the AI drafting service; no reply was generated.",
+            "اتصال به سرویس تهیهٔ پیش‌نویس برقرار نشد؛ پاسخی تولید نشد.",
+        )
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        LOGGER.warning("Draft provider returned HTTP %d", status_code)
+        return _blocked(
+            message_id,
+            language,
+            f"The AI drafting service returned HTTP {status_code}; no reply was generated.",
+            f"سرویس تهیهٔ پیش‌نویس خطای HTTP {status_code} برگرداند؛ پاسخی تولید نشد.",
+        )
+    except httpx.HTTPError as exc:
+        LOGGER.warning("Draft provider request failed (%s)", type(exc).__name__)
+        return _blocked(
+            message_id,
+            language,
+            "The AI drafting request failed; no reply was generated.",
+            "درخواست به سرویس تهیهٔ پیش‌نویس ناموفق بود؛ پاسخی تولید نشد.",
         )
     except LLMResponseError:
         return _blocked(

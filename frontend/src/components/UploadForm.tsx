@@ -1,18 +1,19 @@
 import { useRef, useState, type FormEvent } from 'react';
 
 interface Props {
-  onSubmit: (file: File) => void;
+  onSubmit: (file: File, now?: string) => void;
   loading: boolean;
 }
 
 export default function UploadForm({ onSubmit, loading }: Props) {
   const [file, setFile] = useState<File | null>(null);
+  const [now, setNow] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
 
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!file) return;
-    onSubmit(file);
+    onSubmit(file, now ? `${now}:00Z` : undefined);
   }
 
   return (
@@ -38,6 +39,15 @@ export default function UploadForm({ onSubmit, loading }: Props) {
             {file?.name ?? 'فایلی انتخاب نشده است'}
           </span>
         </div>
+      </div>
+      <div className="file-field">
+        <label htmlFor="analysis-now">زمان مرجع تحلیل (UTC، اختیاری)</label>
+        <input
+          id="analysis-now"
+          type="datetime-local"
+          value={now}
+          onChange={(e) => setNow(e.target.value)}
+        />
       </div>
       <button type="submit" data-testid="analyze-button" disabled={!file || loading}>
         {loading ? 'در حال تحلیل...' : 'تحلیل پیام‌ها'}

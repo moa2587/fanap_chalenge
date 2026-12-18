@@ -113,4 +113,74 @@ describe('draft reply workflow', () => {
       'اتصال برقرار نشد',
     );
   });
+
+  it('disables only the button for each message whose draft is being generated', async () => {
+    let resolveFirst!: (draft: Draft) => void;
+    let resolveSecond!: (draft: Draft) => void;
+    const firstRequest = new Promise<Draft>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const secondRequest = new Promise<Draft>((resolve) => {
+      resolveSecond = resolve;
+    });
+    const secondMessage: Message = {
+      ...message,
+      message_id: 'M-draft-2',
+      customer_id: 'C-draft-2',
+    };
+    vi.mocked(requestDraft).mockImplementation(({ message_id }) =>
+      message_id === message.message_id ? firstRequest : secondRequest,
+    );
+
+    render(
+      <AttentionList
+        items={[
+          item,
+          {
+            ...item,
+            message: secondMessage,
+          },
+        ]}
+        now={new Date('2026-10-24T07:30:00Z')}
+      />,
+    );
+
+    const [firstButton, secondButton] = screen.getAllByTestId('draft-button');
+    fireEvent.click(firstButton);
+
+    expect(firstButton).toBeDisabled();
+    expect(secondButton).toBeEnabled();
+
+    fireEvent.click(secondButton);
+    expect(firstButton).toBeDisabled();
+    expect(secondButton).toBeDisabled();
+
+    await act(async () => {
+      resolveFirst({
+        message_id: message.message_id,
+        draft: 'متوجه مشکل شما شدیم.',
+        language: 'fa',
+        blocked: false,
+        warnings: [],
+      });
+      await firstRequest;
+    });
+
+    expect(firstButton).toBeEnabled();
+    expect(secondButton).toBeDisabled();
+
+    await act(async () => {
+      resolveSecond({
+        message_id: secondMessage.message_id,
+        draft: 'متوجه مشکل شما شدیم.',
+        language: 'fa',
+        blocked: false,
+        warnings: [],
+      });
+      await secondRequest;
+    });
+
+    expect(secondButton).toBeEnabled();
+    expect(screen.getAllByTestId('draft-text')).toHaveLength(2);
+  });
 });

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import httpx
 import pytest
@@ -284,3 +285,52 @@ def test_provider_failures_return_a_blocked_result(
     assert result["blocked"] is True
     assert result["draft"] == ""
     assert result["warnings"]
+
+
+def test_connection_failure_is_logged_without_exception_details(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(*_args: object) -> str:
+        raise httpx.ConnectError("connection reset; Authorization: test-key")
+
+    monkeypatch.setattr(LLMClient, "complete_text", fail)
+
+    with caplog.at_level(logging.WARNING, logger="app.drafts"):
+        result = generate("M-connect", "Parcel status", "My parcel is missing.", _settings())
+
+    assert result["blocked"] is True
+    assert result["warnings"] == [
+        "Could not connect to the AI drafting service; no reply was generated."
+    ]
+    assert "Draft provider connection failed (ConnectError)" in caplog.text
+    assert "test-key" not in caplog.text
+    assert "connection reset" not in caplog.text
+
+
+def test_http_status_failure_is_reported_without_response_body(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    request = httpx.Request("POST", "https://llm.example/v1/chat/completions")
+    response = httpx.Response(401, request=request, text="sensitive provider response")
+    error = httpx.HTTPStatusError(
+        "provider returned an error",
+        request=request,
+        response=response,
+    )
+
+    def fail(*_args: object) -> str:
+        raise error
+
+    monkeypatch.setattr(LLMClient, "complete_text", fail)
+
+    with caplog.at_level(logging.WARNING, logger="app.drafts"):
+        result = generate("M-http-error", "Parcel status", "My parcel is missing.", _settings())
+
+    assert result["blocked"] is True
+    assert result["warnings"] == [
+        "The AI drafting service returned HTTP 401; no reply was generated."
+    ]
+    assert "Draft provider returned HTTP 401" in caplog.text
+    assert "sensitive provider response" not in caplog.text

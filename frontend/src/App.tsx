@@ -13,6 +13,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  const [referenceNow, setReferenceNow] = useState<Date | null>(null);
 
   useEffect(() => {
     const updateTime = () => setNow(new Date());
@@ -27,9 +28,13 @@ export default function App() {
   const attentionItems = useMemo(
     () =>
       result
-        ? getAttentionItems(result.messages, now, result.business_calendar)
+        ? getAttentionItems(
+            result.messages,
+            referenceNow ?? now,
+            result.business_calendar,
+          )
         : [],
-    [result, now],
+    [result, now, referenceNow],
   );
   const urgentCount = attentionItems.filter((item) => item.is_urgent).length;
   const urgentMessageIds = useMemo(
@@ -42,11 +47,12 @@ export default function App() {
     [attentionItems],
   );
 
-  async function handleSubmit(file: File) {
+  async function handleSubmit(file: File, selectedNow?: string) {
     setLoading(true);
     setError(null);
     try {
-      setResult(await analyze(file, new Date().toISOString()));
+      setResult(await analyze(file, selectedNow ?? new Date().toISOString()));
+      setReferenceNow(selectedNow ? new Date(selectedNow) : null);
       setNow(new Date());
     } catch (e) {
       setResult(null);
@@ -66,7 +72,7 @@ export default function App() {
         <>
           <SummaryTiles total={result.total_unique_messages} urgent={urgentCount} />
           <CategoryBreakdown counts={result.category_counts} total={result.total_unique_messages} />
-          <AttentionList items={attentionItems} now={now} />
+          <AttentionList items={attentionItems} now={referenceNow ?? now} />
           <MessagesTable messages={result.messages} urgentMessageIds={urgentMessageIds} />
         </>
       )}

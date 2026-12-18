@@ -13,10 +13,10 @@ export default function AttentionList({ items, now }: Props) {
   const [draftText, setDraftText] = useState<Record<string, string>>({});
   const [draftWarnings, setDraftWarnings] = useState<Record<string, string[]>>({});
   const [copied, setCopied] = useState<Record<string, boolean>>({});
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Set<string>>(() => new Set());
 
   async function onDraft(m: Message) {
-    setBusy(m.message_id);
+    setBusy((previous) => new Set(previous).add(m.message_id));
     setDrafts((previous) => {
       const next = { ...previous };
       delete next[m.message_id];
@@ -52,7 +52,11 @@ export default function AttentionList({ items, now }: Props) {
         ],
       }));
     } finally {
-      setBusy(null);
+      setBusy((previous) => {
+        const next = new Set(previous);
+        next.delete(m.message_id);
+        return next;
+      });
     }
   }
 
@@ -98,10 +102,10 @@ export default function AttentionList({ items, now }: Props) {
                 <button
                   type="button"
                   data-testid="draft-button"
-                  disabled={busy !== null}
+                  disabled={busy.has(message.message_id)}
                   onClick={() => onDraft(message)}
                 >
-                  {busy === message.message_id ? 'در حال تهیهٔ پاسخ...' : 'تهیهٔ پیش‌نویس پاسخ'}
+                  {busy.has(message.message_id) ? 'در حال تهیهٔ پاسخ...' : 'تهیهٔ پیش‌نویس پاسخ'}
                 </button>
                 {draftWarnings[message.message_id]?.length > 0 && (
                   <div className="error draft-warning" role="alert" data-testid="draft-warning">
