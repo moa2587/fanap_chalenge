@@ -2,7 +2,7 @@
 
 This guide explains the problem the support dashboard addresses, how it processes messages, how it determines business-time urgency and duplicate messages, and how its interface behaves. The goal is to help a reader follow one message from the uploaded CSV through analysis and into the dashboard.
 
-> **Scope:** This guide covers the dashboard's analysis and on-demand Draft Reply workflow. It distinguishes automated tests from live provider verification: draft behavior and safety are tested with mocked model responses, but a real AvalAI response could not be verified because the current runtime cannot establish a connection to its HTTPS endpoint.
+> **Scope:** This guide covers dashboard analysis and on-demand Draft Reply. Automated tests use mocked model responses; separately, a user-provided screenshot from the running app on 2026-12-19 shows a generated draft displayed for editing. This verifies one live UI roundtrip, not uninterrupted provider availability.
 
 ## 1. The problem and its main requirements
 
@@ -16,7 +16,7 @@ The support user uploads an export and expects to:
 6. Keep the page in sync with the browser's current time without re-uploading the CSV.
 7. Present a Persian, right-to-left interface while keeping customer messages readable in their own writing direction.
 
-The README also defines API, CLI, and QA contracts. Start the app from the repository root with `docker compose up` and open `http://localhost:5173`. `docker compose up --build` forces image rebuilds.
+The README also defines API, CLI, and QA contracts. Start the app from the repository root with `docker compose up` and open `http://localhost:5173`. `docker compose up --build` forces image rebuilds. The public source repository is [github.com/moa2587/fanap_chalenge](https://github.com/moa2587/fanap_chalenge).
 
 ## 2. End-to-end message processing
 
@@ -80,7 +80,7 @@ return next(
 
 This means that if no keyword is found, the result is `other`; if categories tie, the fixed `CATEGORY_ORDER` determines the winner. Therefore, the fallback cannot always infer intent. A creative paraphrase or a message whose main request is apparent only from the relationship between sentences may exceed simple keyword matching. The implementation is in [`backend/app/classify.py`](./backend/app/classify.py), and the model prompt is in [`backend/app/llm.py`](./backend/app/llm.py).
 
-**Review conclusion:** All required categories are supported. The CLI's model prompt asks for the primary request, while the dashboard upload uses keyword scores and a fixed tie-breaker. Neither the fallback nor the current unverified provider connection demonstrates that every multi-topic message is categorized correctly.
+**Review conclusion:** All required categories are supported. The CLI's model prompt asks for the primary request, while dashboard upload uses keyword scores and a fixed tie-breaker. Tests and matching prediction output show implementation consistency, but do not prove semantic accuracy on unlabeled evaluation data.
 
 ## 4. Duplicate detection and unique-message counting
 
@@ -254,9 +254,9 @@ Drafts are requested only after Sara clicks **Draft reply** for a message in the
 
 When a draft is generated, it is shown in an editable text area. Approval copies the edited text; it does not send a message. The backend treats customer text as untrusted input, asks for a reply in Persian or English, rejects replies with financial promises, amounts, or dates, and returns an empty blocked result if the response is invalid, unsafe, or unavailable. Draft generation is never automatic.
 
-The error shown in the screenshot—“Could not connect to the AI drafting service”—corresponds to a backend `ConnectError`. A synthetic draft request reached the backend, but its HTTPS connection to AvalAI failed before provider authentication or model response. The backend had non-empty provider configuration, including an API key, but that only proves a value was loaded: **the key's validity remains unverified**. Do not interpret this connection error as evidence about the key. The UI's HTTP 200 response with `blocked: true` is the documented fail-closed API contract, not a successful draft.
+Earlier requests showed `ConnectError` before provider authentication; this explained the previous “Could not connect” warning and did not establish a problem with the message ID or empty subject. The latest user-provided screenshot shows a Persian draft returned in the dashboard's editable text area. Recent `/api/draft` requests also returned HTTP 200. This is evidence that live draft generation succeeded for the observed session; it does not guarantee every future request will succeed.
 
-The dashboard CSV upload and its keyword classification do not call the LLM, even when provider settings are present. On-demand draft requests still use the configured provider, so draft generation depends on a working external connection. The CLI may also use LLM classification when configured. A real provider-generated draft remains unverified.
+The dashboard CSV upload and its keyword classification do not call the LLM, even when provider settings are present. This prevents provider latency from blocking uploads. On-demand draft requests use the configured provider; the CLI may also use LLM classification when configured.
 
 ## 11. Limitations and claims to avoid
 
@@ -265,7 +265,7 @@ The dashboard CSV upload and its keyword classification do not call the LLM, eve
 3. **Urgency relies on the input `severity_hint`.** This logic does not infer danger from the message itself; it assumes that the source support system supplies a trustworthy severity hint.
 4. **The dashboard does not guarantee a response.** It calculates time and prioritizes messages, but it does not send a reply or ensure that an agent responds before the deadline.
 5. **Unit tests are not a full evaluation of real-world data.** The tests cover examples for business hours, holidays, the threshold, duplicates, order references, classification, and display. Measuring actual classification quality requires a labeled sample and error analysis.
-6. **The AvalAI key and model were not validated.** The observed failure was a connection error before authentication, and no real provider response was received.
+6. **Provider availability is external.** A live draft was displayed in the observed session, but this single successful roundtrip does not guarantee continuous connectivity.
 
 ## 12. Verification performed
 
@@ -287,7 +287,7 @@ npm.cmd run build
 
 Result: **19 tests passed**, and the TypeScript/Vite production build completed successfully. The tests include browser business-time calculations, live countdown without another API request, RTL component rendering, selected-message draft requests, UTC reference-time selection, and independent draft-button loading.
 
-The CLI was also run offline on `eval_messages.csv` using its export time (`2026-04-15T07:00:00Z`). It emitted 332 message rows; `predictions.csv` has 332 rows and matched the CLI's category and urgency values for every parsed message. One blank CSV record has no `message_id` and is ignored by the input parser. The running app returned HTTP 200 for the frontend and `ok` for backend health. These checks do not verify live LLM inference.
+The CLI was also run offline on `eval_messages.csv` using its export time (`2026-04-15T07:00:00Z`). It emitted 332 message rows; `predictions.csv` has 332 rows and matched the CLI's category and urgency values for every parsed message. One blank CSV record has no `message_id` and is ignored by the input parser. The running app returned HTTP 200 for the frontend and `ok` for backend health; dashboard upload with AvalAI configured also returned HTTP 200 for all 332 messages. Separately, a user-provided running-app screenshot shows a generated editable draft. Tests use mock responses and are not themselves live-provider tests.
 
 > `npm.cmd` was used in Windows PowerShell to avoid the execution-policy restriction on `npm.ps1`.
 
