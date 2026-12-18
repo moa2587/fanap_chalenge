@@ -16,7 +16,7 @@ The support user uploads an export and expects to:
 6. Keep the page in sync with the browser's current time without re-uploading the CSV.
 7. Present a Persian, right-to-left interface while keeping customer messages readable in their own writing direction.
 
-The README also defines API, CLI, and QA contracts. Its quick start uses `docker compose up --build`; the delivery requirement uses `docker compose up`. Since the Compose services declare build contexts, `docker compose up` builds missing images, while `--build` forces a rebuild.
+The README also defines API, CLI, and QA contracts. Start the app from the repository root with `docker compose up` and open `http://localhost:5173`. `docker compose up --build` forces image rebuilds.
 
 ## 2. End-to-end message processing
 
@@ -254,28 +254,11 @@ Drafts are requested only after Sara clicks **Draft reply** for a message in the
 
 When a draft is generated, it is shown in an editable text area. Approval copies the edited text; it does not send a message. The backend treats customer text as untrusted input, asks for a reply in Persian or English, rejects replies with financial promises, amounts, or dates, and returns an empty blocked result if the response is invalid, unsafe, or unavailable. Draft generation is never automatic.
 
-The error shown in the screenshot—“Could not connect to the AI drafting service”—corresponds to a backend `ConnectError`. A synthetic draft request reached the backend, but its HTTPS connection to AvalAI failed before provider authentication or model response. The backend had non-empty provider configuration, including an API key, but that only proves a value was loaded: **the key has not been validated as either valid or invalid**. Do not interpret this connection error as evidence of a bad key. The UI's HTTP 200 response with `blocked: true` is the documented fail-closed API contract, not a successful draft.
+The error shown in the screenshot—“Could not connect to the AI drafting service”—corresponds to a backend `ConnectError`. A synthetic draft request reached the backend, but its HTTPS connection to AvalAI failed before provider authentication or model response. The backend had non-empty provider configuration, including an API key, but that only proves a value was loaded: **the key's validity remains unverified**. Do not interpret this connection error as evidence about the key. The UI's HTTP 200 response with `blocked: true` is the documented fail-closed API contract, not a successful draft.
 
 The dashboard, CSV analysis, CLI, and keyword classification fallback remain usable without a reachable LLM. A real provider-generated draft remains unverified.
 
-## 11. What was actually changed versus what was reviewed
-
-This distinction matters for an accurate record:
-
-| Topic | Result in this conversation |
-|---|---|
-| Re-reading the README and reviewing its main contracts | Completed |
-| Reviewing business hours, holidays, and the two-hour threshold | Existing code and related tests were inspected and run; behavior was not changed in this conversation |
-| Reviewing attention ordering and live “now” behavior | Existing business-time logic was inspected and tested; the optional reference-time control was restored |
-| Reviewing duplicate detection, order digits, and classification | Existing code and related tests were inspected and run; behavior was not changed in this conversation |
-| Restoring historical analysis time and per-message draft loading | Implemented and covered by frontend tests |
-| Draft reply API errors | Safe provider-error categories are surfaced; tests cover provider failure behavior |
-| Cleaning up dashboard appearance | CSS in `frontend/src/styles.css` was edited |
-| Live AvalAI inference | Not verified; network connection failed before authentication |
-
-In other words, passing tests does not mean I newly implemented those algorithms in this conversation. I reviewed the existing behavior and validated it with the relevant tests.
-
-## 12. Limitations and claims to avoid
+## 11. Limitations and claims to avoid
 
 1. **Keyword fallback is not full semantic understanding.** If the LLM is unconfigured or returns an unusable response, keyword scores and a fixed tie-breaker may choose the wrong primary request in some multi-topic messages.
 2. **Duplicate detection is not fuzzy.** Semantic similarity, spelling mistakes, and paraphrases are not detected; matching is based on normalized body text and customer ID.
@@ -284,15 +267,20 @@ In other words, passing tests does not mean I newly implemented those algorithms
 5. **Unit tests are not a full evaluation of real-world data.** The tests cover examples for business hours, holidays, the threshold, duplicates, order references, classification, and display. Measuring actual classification quality requires a labeled sample and error analysis.
 6. **The AvalAI key and model were not validated.** The observed failure was a connection error before authentication, and no real provider response was received.
 
-## 13. Verification performed
+## 12. Verification performed
 
 ### Backend
 
-The complete backend suite was run with LLM environment variables disabled: **67 tests passed**. Draft-provider behavior is mocked in tests; no API key or real customer text was sent to an LLM during this validation.
+```powershell
+docker compose run --rm -e LLM_BASE_URL= -e LLM_API_KEY= -e LLM_MODEL= backend pytest -q
+```
+
+Result: **67 tests passed** with provider calls disabled. Draft-provider behavior is covered with mocks; no API key or real customer message was sent during the test run.
 
 ### Frontend
 
 ```powershell
+cd frontend
 npm.cmd test
 npm.cmd run build
 ```
@@ -303,7 +291,7 @@ The CLI was also run offline on `eval_messages.csv` using its export time (`2026
 
 > `npm.cmd` was used in Windows PowerShell to avoid the execution-policy restriction on `npm.ps1`.
 
-## 14. Main files for further reading
+## 13. Main files for further reading
 
 - Project requirements and contracts: [`README.md`](./README.md)
 - Analysis pipeline shared by API and CLI: [`backend/app/analysis.py`](./backend/app/analysis.py)

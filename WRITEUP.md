@@ -1,25 +1,11 @@
 # Bazarcheh Support Dashboard — Write-up
 
-## Problem and assumptions
+1. **Business problem:** Support needs reliable category counts and a prioritized queue of serious unanswered messages approaching or past the two-business-hour response deadline.
+2. **Assumptions:** The export's `severity_hint` is authoritative, timestamps are UTC, and a duplicate is the same customer's normalized identical body. The README defines Tehran business hours and holidays.
+3. **Original issues and discovery:** Comparing the UI with repository history exposed a missing optional UTC analysis-time control; tests verified its restoration. Reproducing simultaneous draft clicks showed one shared loading state disabling unrelated buttons; loading is now per message. Tracing the selected message through the frontend request and backend endpoint confirmed the ID and body are passed directly and an empty subject is accepted when the body exists. Safe logs and a synthetic request identified `ConnectError` before provider authentication.
+4. **Not built or verified:** Sending replies is out of scope; drafts remain manual to conserve quota. No alternative provider or TLS bypass was adopted because authenticated access was unverified and weakening transport security was unacceptable.
+5. **Where AI misled us:** Earlier troubleshooting speculated about the message ID, subject, and credential configuration. Runtime evidence instead showed a network/TLS failure before authentication. An alternative-provider suggestion was also unverified, not a working integration.
+6. **Classification evidence:** Backend tests and offline CLI processing verify behavior; all 332 parsed evaluation rows match `predictions.csv`. Since the evaluation export is unlabeled, this is consistency evidence, not measured accuracy. Classification quality against ground truth cannot be established without labeled data.
+7. **Reply safety:** Customer text is untrusted. The prompt requires Persian/English output and forbids financial promises, amounts, and dates. Backend validation rejects malformed, empty, unsafe, or wrong-language drafts and fails closed. Drafts are on demand and editable; approval copies text without sending. Mocked-provider tests cover safeguards; no real model reply was received.
 
-The dashboard prioritizes unanswered high-severity messages, summarizes categories, and counts exact customer resends once. I treated `severity_hint` as authoritative, timestamps as UTC, and duplicates as the same customer's normalized identical body. Business time is Tehran time, Saturday–Wednesday, 09:00–17:00, excluding the listed holidays.
-
-## Findings and fixes
-
-I traced messages from CSV ingestion through analysis, API/CLI output, and React state. I restored the removed optional UTC reference-time control and changed Draft Reply loading to be per message. The selected message's ID and text are sent directly to `/api/draft`; the backend does not search an in-memory collection, and a non-empty body works with an empty subject.
-
-The screenshot's connection warning was confirmed by backend `ConnectError` logs and an authorized synthetic request. Provider settings, including an API-key value, were loaded, but TLS failed before authentication or a model response. The key is **neither confirmed valid nor confirmed invalid**. Earlier AI troubleshooting considered the ID, subject, or key invalid; runtime evidence did not support those causes. I did not switch providers or bypass TLS. Provider errors now have safe, distinct diagnostics.
-
-## Scope, AI limits, and reply safety
-
-Drafts remain on-demand; approval copies text and does not send it. Automatic drafting/sending and live provider inference were not included or verified. Customer text is untrusted; the prompt requires Persian/English JSON and forbids financial promises, amounts, and dates. Backend checks reject malformed, empty, unsafe, or wrong-language output and fail closed with an empty blocked draft. These behaviors use mocked-provider tests.
-
-Without a reachable model, classification uses keyword rules. The 332 parsed evaluation rows match `predictions.csv`, but the export has no labels to measure accuracy. This proves output consistency, not semantic quality; I cannot claim production-grade classification. The suggested alternate provider was also unverified, so no change was made.
-
-## Verification
-
-- Backend: **67 tests passed** with provider calls disabled.
-- Frontend: **19 tests passed**; TypeScript/Vite production build succeeded.
-- Offline CLI at the export time (`2026-04-15T07:00:00Z`) produced 332 rows; every prediction category and urgency matched. One blank CSV record without a message ID is ignored.
-- Running app: frontend HTTP 200; backend health `ok`.
-- Live AvalAI draft generation: **not verified**. A synthetic request failed before a provider response; no real customer message was used.
+**Verification:** 67 backend tests passed with provider calls disabled; 19 frontend tests passed; the production build succeeded. At the export time `2026-04-15T07:00:00Z`, the CLI produced 332 rows matching all prediction categories and urgency values. One blank input record without a message ID is ignored. The running frontend returned HTTP 200 and backend health `ok`. The provider was configured and connection attempts failed with a network/TLS error before authentication. The API key's validity remains unverified; successful live AI connectivity and responses remain unverified.
