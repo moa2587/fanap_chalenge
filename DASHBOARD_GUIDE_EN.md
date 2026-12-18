@@ -58,13 +58,13 @@ The supported categories are:
 
 Persian labels and number formatting are defined in [`frontend/src/format.ts`](./frontend/src/format.ts).
 
-### When an LLM is configured
+### Dashboard upload classification
 
-The classification prompt asks the model to identify the customer's **primary request**, rather than prioritize incidental context or a secondary issue. The returned category must also be one of the allowed values. This approach most directly addresses the README requirement for messages that touch multiple topics.
+The dashboard's `/api/analyze` endpoint deliberately uses the keyword classifier so CSV uploads do not wait on an external provider. This keeps upload latency independent of provider availability; it also means multi-topic intent may not always be inferred correctly.
 
-### When an LLM is unavailable
+### Keyword classification and CLI
 
-The system falls back to keyword rules. Before matching, the text is normalized, including some Arabic/Persian character forms and the zero-width non-joiner. The implementation then compares the number of distinct keyword matches per category:
+The CLI uses the configured LLM for classification when `LLM_BASE_URL` is set; otherwise, and if an LLM request fails, it uses keyword rules. Before matching, text is normalized, including some Arabic/Persian character forms and the zero-width non-joiner. The implementation compares the number of distinct keyword matches per category:
 
 ```python
 highest_score = max(scores.values(), default=0)
@@ -80,7 +80,7 @@ return next(
 
 This means that if no keyword is found, the result is `other`; if categories tie, the fixed `CATEGORY_ORDER` determines the winner. Therefore, the fallback cannot always infer intent. A creative paraphrase or a message whose main request is apparent only from the relationship between sentences may exceed simple keyword matching. The implementation is in [`backend/app/classify.py`](./backend/app/classify.py), and the model prompt is in [`backend/app/llm.py`](./backend/app/llm.py).
 
-**Review conclusion:** All required categories are supported, and the model is explicitly instructed to select the primary request. However, the fallback uses keyword scores and a fixed tie-breaker, not guaranteed semantic understanding. It would be inaccurate to claim that every multi-topic message is always categorized correctly.
+**Review conclusion:** All required categories are supported. The CLI's model prompt asks for the primary request, while the dashboard upload uses keyword scores and a fixed tie-breaker. Neither the fallback nor the current unverified provider connection demonstrates that every multi-topic message is categorized correctly.
 
 ## 4. Duplicate detection and unique-message counting
 
@@ -256,11 +256,11 @@ When a draft is generated, it is shown in an editable text area. Approval copies
 
 The error shown in the screenshot—“Could not connect to the AI drafting service”—corresponds to a backend `ConnectError`. A synthetic draft request reached the backend, but its HTTPS connection to AvalAI failed before provider authentication or model response. The backend had non-empty provider configuration, including an API key, but that only proves a value was loaded: **the key's validity remains unverified**. Do not interpret this connection error as evidence about the key. The UI's HTTP 200 response with `blocked: true` is the documented fail-closed API contract, not a successful draft.
 
-The dashboard, CSV analysis, CLI, and keyword classification fallback remain usable without a reachable LLM. A real provider-generated draft remains unverified.
+The dashboard CSV upload and its keyword classification do not call the LLM, even when provider settings are present. On-demand draft requests still use the configured provider, so draft generation depends on a working external connection. The CLI may also use LLM classification when configured. A real provider-generated draft remains unverified.
 
 ## 11. Limitations and claims to avoid
 
-1. **Keyword fallback is not full semantic understanding.** If the LLM is unconfigured or returns an unusable response, keyword scores and a fixed tie-breaker may choose the wrong primary request in some multi-topic messages.
+1. **Dashboard keyword classification is not full semantic understanding.** Keyword scores and a fixed tie-breaker may choose the wrong primary request in some multi-topic messages. The CLI can use an LLM when configured.
 2. **Duplicate detection is not fuzzy.** Semantic similarity, spelling mistakes, and paraphrases are not detected; matching is based on normalized body text and customer ID.
 3. **Urgency relies on the input `severity_hint`.** This logic does not infer danger from the message itself; it assumes that the source support system supplies a trustworthy severity hint.
 4. **The dashboard does not guarantee a response.** It calculates time and prioritizes messages, but it does not send a reply or ensure that an agent responds before the deadline.
@@ -275,7 +275,7 @@ The dashboard, CSV analysis, CLI, and keyword classification fallback remain usa
 docker compose run --rm -e LLM_BASE_URL= -e LLM_API_KEY= -e LLM_MODEL= backend pytest -q
 ```
 
-Result: **67 tests passed** with provider calls disabled. Draft-provider behavior is covered with mocks; no API key or real customer message was sent during the test run.
+Result: **68 tests passed** with provider calls disabled. A regression test confirms dashboard uploads do not call the LLM even when a base URL is configured. Draft-provider behavior is covered with mocks; no API key or real customer message was sent during the test run.
 
 ### Frontend
 

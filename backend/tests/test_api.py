@@ -38,6 +38,28 @@ def test_analyze_upload(sample_csv: Path) -> None:
     assert len(calendar["holidays"]) == 26
 
 
+def test_analyze_upload_does_not_call_llm_when_configured(
+    sample_csv: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example/v1")
+
+    def unexpected_classification(*_args, **_kwargs):
+        raise AssertionError("dashboard analysis must not call the LLM")
+
+    monkeypatch.setattr(LLMClient, "classify", unexpected_classification)
+
+    with sample_csv.open("rb") as fh:
+        response = client.post(
+            "/api/analyze",
+            params={"now": "2026-10-26T12:00:00Z"},
+            files={"file": ("export.csv", fh, "text/csv")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["total_unique_messages"] == 3
+
+
 def test_draft_endpoint_returns_blocked_contract_when_llm_is_unconfigured() -> None:
     response = client.post(
         "/api/draft",

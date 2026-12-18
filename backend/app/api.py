@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel
@@ -42,10 +43,11 @@ async def analyze_upload(
         raise HTTPException(status_code=400, detail=f"invalid 'now': {exc}") from exc
     try:
         settings = get_settings()
+        analysis_settings = replace(settings, llm_base_url=None)
         report = analyze(
             io.BytesIO(content),
             now=reference_time,
-            settings=settings,
+            settings=analysis_settings,
             include_details=True,
         )
         report["business_calendar"] = get_business_calendar_config(
